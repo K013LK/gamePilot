@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.venv/
+relay-*.json
+Relay*-runs*.json
+*.tmp
+.DS_Store
