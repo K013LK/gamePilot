@@ -1,0 +1,111 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>GamePilot • Relay 01</title>
+<style>
+*{box-sizing:border-box}body{background:#0b1015;color:#e5edf1;font:14px system-ui;margin:0}main{width:min(1060px,96%);margin:2vh auto}header,footer,nav,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:18px}b{font-size:21px;letter-spacing:-.7px}i{color:#76f4d2;font-style:normal}small,label,button,select,input,.bar,footer{font:12px Consolas,monospace;letter-spacing:1px}small,label,footer{color:#a5b6c0}.push{margin-left:auto}button,input,select{color:inherit;background:#17212b;border:1px solid #394955;border-radius:6px;padding:9px;cursor:pointer}input{width:86px}button:hover,button:focus-visible{border-color:#6eeed3}#start{background:#79f6d2;color:#052b25;font-weight:bold}.screen{position:relative;border:1px solid #43535d;border-radius:12px;overflow:hidden}canvas{width:100%;display:block;touch-action:none;cursor:grab;max-height:63vh;object-fit:contain;background:#101722}.bar{background:#121d26;padding:13px 18px;gap:20px}strong{color:#7ef3d6}nav{margin:14px 0}footer{border-top:1px solid #273843;padding:13px 0;letter-spacing:0}#msg{color:#ffc579}pre{max-height:250px;overflow:auto;background:#101b24;padding:15px;line-height:1.55}h1{font-size:15px;font-weight:500;margin:0}button:disabled{opacity:.5}
+</style><main>
+<header><b><i>◈</i> GamePilot</b><small>PHASE 0 &nbsp; / &nbsp; RELAY 01</small><small class=push>LOCAL ONLY · v0.1.0</small></header>
+<div class=screen><div class=bar><strong id=statusLabel>STANDBY</strong><span id=mapLabel></span><span id=heading></span><span class=push id=stats></span></div>
+<canvas width=1000 height=480 id=view aria-label="First person maze"></canvas>
+<div class=bar><h1>Enter the mint <i>EXIT</i> portal.</h1><span class=push id=msg></span></div></div>
+<nav><label>SEED <input id=seed type=number value=273 min=1 max=999999></label><select id=size aria-label="Maze size"><option value=3>3 × 3</option><option value=5>5 × 5</option><option value=8>8 × 8</option></select><select id=pilot aria-label="Pilot"><option>Human</option><option>Agent</option></select><button id=start>Start run</button><button id=left class=push>↶ Left</button><button id=right>Right ↷</button><button id=save>↓ JSON</button></nav>
+<footer>W / S &nbsp;forward / back　 A / D &nbsp;strafe　 ← / → or drag &nbsp;turn 90°　 One step per press <button class=push id=review>Run history</button></footer>
+<pre hidden id=log></pre></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),c=el('view'),g=c.getContext('2d'),V=[[0,-1],[1,0],[0,1],[-1,0]],names=['NORTH','EAST','SOUTH','WEST'];
+let n,board,goal,x,y,d,run,t0,live=false,historyRuns=[],drag=null,serial=0;
+const key='gamepilot.relay.v1';
+try{historyRuns=JSON.parse(localStorage.getItem(key)||'[]')}catch{}
+function persist(){try{localStorage.setItem(key,JSON.stringify(historyRuns))}catch{el('msg').textContent='Memory only · Export JSON before closing'}}
+function generate(seed,N){
+ n=N;board=Array.from({length:n*n},()=>[0,0,0,0]);
+ let rng=seed,seen=new Set([0]),stack=[0],max=0;goal=0;
+ while(stack.length){
+ let a=stack.at(-1),options=[];
+ V.forEach(([dx,dy],j)=>{let X=a%n+dx,Y=Math.floor(a/n)+dy,b=Y*n+X;if(X>=0&&X<n&&Y>=0&&Y<n&&!seen.has(b))options.push([j,b])});
+ if(!options.length){stack.pop();continue}
+ rng=(Math.imul(rng,1664525)+1013904223)>>>0;
+ let [j,b]=options[Math.floor(rng/4294967296*options.length)];
+ board[a][j]=board[b][(j+2)%4]=1;seen.add(b);stack.push(b);
+ if(stack.length>max){max=stack.length;goal=b}
+ }
+ x=y=0;d=board[0].indexOf(1);
+}
+function path(j){return board[y*n+x][(d+j+4)%4]}
+function pose(){return [x,y,d]}
+function poly(pts,fill,line){
+ g.beginPath();pts.forEach(([a,b],i)=>i?g.lineTo(a,b):g.moveTo(a,b));g.closePath();g.fillStyle=fill;g.fill();if(line){g.strokeStyle=line;g.stroke()}
+}
+function rect(a,b,w,h,col){g.fillStyle=col;g.fillRect(a,b,w,h)}
+function text(s,a,b,size,col){g.font='bold '+size+'px Consolas,monospace';g.fillStyle=col;g.textAlign='center';g.fillText(s,a,b)}
+function render(){
+ let bg=g.createLinearGradient(0,0,0,480);bg.addColorStop(0,'#263747');bg.addColorStop(.5,'#06121c');bg.addColorStop(1,'#385066');g.fillStyle=bg;g.fillRect(0,0,1000,480);
+ let cells=[],a=x,b=y;
+ while(true){let i=b*n+a;cells.push(i);if(!board[i][d])break;a+=V[d][0];b+=V[d][1]}
+ for(let k=cells.length-1;k>=0;k--){
+ let idx=cells[k],z=k+.5,far=360/z,near=360/Math.max(.1,k-.5);
+ const pt=(u,v,h)=>[500+u*h,240+v*h];
+ function plane(u1,v1,u2,v2,col){poly([pt(u1,v1,far),pt(u2,v1,far),pt(u2,v2,far),pt(u1,v2,far)],col)}
+ if(k===cells.length-1){
+ plane(-.5,-.45,.5,.45,'#354b60');
+ for(let j=-2;j<2;j++)plane(j*.24+.006,-.4,(j+1)*.24-.006,.39,j%2?'#263749':'#2b4052');
+ plane(-.48,-.04,.48,.04,'#182838');plane(-.48,-.035,.48,-.029,'#ffac56');
+ for(let j=-3;j<=3;j++)text('╱',500+j*far*.07,240+.02*far,far*.045,'#ffb66c')
+ }
+ for(let side of [-1,1]){
+ let p=(u,v,h)=>pt(side*u,v,h);
+ function strip(u,v,U,w,col){poly([p(u,v,far),p(U,v,near),p(U,w,near),p(u,w,far)],col)}
+ let open=board[idx][(d+side+4)%4];
+ strip(.5,-.45,.5,.45,open?'#0a151e':side<0?'#344c61':'#273d51');
+ if(open){strip(.5,.24,.5,.45,'#1d3345');strip(.5,-.45,.5,-.39,'#76f4d2')}
+ else{
+ for(let j=0;j<5;j++){let h=360/(z-j*.2),H=360/Math.max(.1,z-(j+1)*.2);
+ poly([p(.5,-.39,h),p(.5,-.39,H),p(.5,.36,H),p(.5,.36,h)],j%2?'#293e51':'#30475c','#192c3c')}
+ strip(.5,.16,.5,.19,'#182a39');strip(.5,.17,.5,.174,'#eea157');
+ }
+ strip(.5,.39,.5,.45,'#122330');strip(.49,.414,.49,.421,open?'#7ffdda':'#9bbacc');
+ for(let v of [-.45,.45]){let u=.32;poly([p(u,v,far),p(u+.009,v,far),p(u+.009,v,near),p(u,v,near)],v<0?'#b4dbe6':'#6c8696')}
+ plane(side*.47,-.45,side*.5,.45,'#142431');plane(side*.475,-.36,side*.483,.34,open?'#84ffdc':'#86a0af');
+ }
+ plane(-.5,.443,.5,.45,'#152736');plane(-.22,-.448,.22,-.426,'#d6ffff');
+ if(idx===goal&&k>0){let h=360/k;g.shadowColor='#38ffd2';g.shadowBlur=18;rect(500-h*.275,240-h*.35,h*.55,h*.8,'#64ffd6');g.shadowBlur=0;rect(500-h*.25,240-h*.325,h*.5,h*.775,'#13665e');text('EXIT',500,240,h*.13,'#acffe4');text('↑',500,240+h*.2,h*.17,'#acffe4')}
+ }
+ rect(492,239,16,2,'white');rect(499,232,2,16,'white');
+ for(let j=-1;j<=1;j++){let X=500+j*66;rect(X-30,418,60,40,'#07131cef');text(path(j)?['←','↑','→'][j+1]:'×',X,445,23,path(j)?'#86ffdc':'#ffae68')}
+ if(!live){rect(0,0,1000,480,'#05101bc9');text(run?'RELAY COMPLETE':'RELAY  /  01',500,216,46,'#84ffdc');text(run?run.events.length+' inputs  ·  '+run.blocks+' blocked  ·  '+(run.duration_ms/1000).toFixed(2)+' s':'Choose pilot and seed, then press Start run',500,269,19,'#e6f2ff')}
+ el('heading').textContent=names[d];el('stats').textContent=(run?.events.length||0)+' INPUTS   /   '+(run?.blocks||0)+' BLOCKED';
+ el('statusLabel').textContent=live?'● LIVE':run?'FINISHED':'STANDBY';
+}
+function start(){
+ let seed=Number(el('seed').value);if(!Number.isInteger(seed)||seed<1||seed>999999){el('msg').textContent='Seed must be 1–999999';return}
+ if(live){run.result='aborted';run.duration_ms=Math.round(performance.now()-t0)}
+ generate(seed,+el('size').value);live=true;t0=performance.now();
+ run={version:'0.1.0',seed,n,pilot:el('pilot').value,started:new Date().toISOString(),initial:pose(),exit:[goal%n,Math.floor(goal/n)],events:[],blocks:0,result:'incomplete'};
+ historyRuns.push(run);el('mapLabel').textContent=run.pilot+' / '+seed+' / '+n+'×'+n;
+ el('log').hidden=true;el('review').disabled=true;el('save').disabled=true;el('start').textContent='Restart';el('msg').textContent='Mint arrow = open · Orange × = wall';render();persist()
+}
+function act(j,source){
+ if(!live)return;
+ let t=performance.now(),before=pose(),result='step';
+ if(Math.abs(j)===3){d=(d+Math.sign(j)+4)%4;result='turn'}
+ else if(path(j)){let [u,v]=V[(d+j+4)%4];x+=u;y+=v}
+ else{result='blocked';run.blocks++}
+ let event={source,at_ms:Math.round(t-t0),before,after:pose(),result};run.events.push(event);
+ if(y*n+x===goal){live=false;run.result='success';run.duration_ms=event.at_ms;el('start').textContent='Start run';el('save').disabled=false;el('review').disabled=false}
+ el('msg').textContent=live?source+' / '+result.toUpperCase():'Run saved · Ready for comparison';
+ render();event.draw_submit_ms=+(performance.now()-t).toFixed(2);persist()
+}
+window.addEventListener('keydown',e=>{
+ if(!live||e.repeat||e.altKey||e.ctrlKey||e.metaKey||['INPUT','SELECT'].includes(e.target.tagName))return;
+ let j=({KeyW:0,KeyS:2,KeyA:-1,KeyD:1,ArrowLeft:-3,ArrowRight:3})[e.code];
+ if(j!==undefined){e.preventDefault();act(j,e.code)}
+});
+c.onpointerdown=e=>{drag=e.clientX;c.setPointerCapture(e.pointerId)};
+c.onpointercancel=()=>drag=null;
+c.onpointerup=e=>{if(drag!==null&&Math.abs(e.clientX-drag)>30)act(e.clientX>drag?3:-3,e.clientX>drag?'dragRight':'dragLeft');drag=null};
+el('left').onclick=()=>act(-3,'clickLeft');el('right').onclick=()=>act(3,'clickRight');
+el('start').onclick=start;
+el('review').onclick=()=>{el('log').hidden=!el('log').hidden;el('log').textContent=historyRuns.slice().reverse().map(r=>[r.started,r.pilot,'seed '+r.seed,r.n+'×'+r.n,r.result,r.events.length+' inputs',r.blocks+' blocks',r.duration_ms+' ms'].join(' | ')+'\n'+r.events.map(e=>e.source+' '+e.result+' '+e.at_ms+'ms  ['+e.after+']').join('\n')).join('\n\n')||'No runs yet'};
+el('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(historyRuns,null,2)],{type:'application/json'}));a.download='Relay-runs.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)};
+generate(273,3);render()
+</script></html>

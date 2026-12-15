@@ -1,0 +1,8 @@
+pilot,version_type,attempt,seed,size,result,duration_ms,inputs,steps,turns,blocks,first_input_ms,first_to_last_input_ms,note
+Human,web,1,273,3,aborted,91424,127,72,31,24,586,89087,familiarization post hoc
+Human,web,2,273,3,success,44005,73,45,12,16,3346,40659,
+Human,web,3,273,3,success,12215,17,13,2,2,2681,9534,
+Human,web,4,273,3,success,15165,21,15,6,0,625,14540,
+Human,web,5,273,3,success,9380,9,7,2,0,849,8531,
+Agent,native,screen_guided,273,3,success,76656,13,7,5,1,6907,69749,planned collision
+Agent,native,known_route_batch,273,3,success,7031,7,7,0,0,6669,362,batch replay

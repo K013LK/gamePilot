@@ -1,0 +1,276 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GamePilot · Relay 02</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080e16;color:#e5f2ff;font:15px system-ui,sans-serif}main{width:min(1120px,96vw);margin:2vh auto}
+header,footer,nav,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:16px}b{font-size:23px;letter-spacing:-1px}em{color:#6ef7ce;font-style:normal}small,label,footer{font-size:13px;color:#b3c5d7}.push{margin-left:auto}
+button,input,select{border-radius:7px;border:1px solid #3a5065;background:#162433;color:white;font:inherit;padding:9px 13px}button,select{cursor:pointer}input{width:92px}button:hover{border-color:#71fcce}button:disabled{opacity:.45}
+#go{background:#73f1c8;color:#062822;font-weight:700}#stage{position:relative;height:min(62vh,620px);min-height:320px;border-radius:12px;overflow:hidden;border:1px solid #354957;background:#111d29}
+#view{width:100%;height:100%;display:block;cursor:crosshair}#map{position:absolute;right:14px;top:57px;width:155px;border-radius:9px}
+.line,#tip{position:absolute;left:0;right:0;padding:12px 16px;background:#08121bea;font:14px Consolas,monospace}.line{top:0}#tip{bottom:0;text-align:center;color:#fff}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:white;text-shadow:0 1px 4px black;pointer-events:none}
+#card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(475px,94%);padding:22px 26px;background:#071421ed;border:1px solid #597184;border-radius:14px;box-shadow:0 15px 60px #0008}
+h1{font-size:24px;margin:0 0 10px}p{line-height:1.7;margin:7px 0 14px}nav{margin:14px 0}footer{padding-top:12px;border-top:1px solid #253449}kbd{color:white}#notice{color:#ffc77b}
+</style><main>
+<header><b><em>◈</em> GamePilot</b><small>RELAY 02　/　离线导航实验</small><small class=push>v0.2.0　·　WebGL</small></header>
+<div id=stage><canvas id=view></canvas><span id=cross>＋</span><canvas id=map width=320 height=320 hidden></canvas>
+<div class=line><em id=state>READY</em><span id=where></span><span class=push id=clock>0.00 s</span></div>
+<div id=tip>浅绿色发光门是出口。墙面编号对应所在区域。</div>
+<div id=card><h1 id=title>第一次玩？先试练习区</h1><p id=body>按住 W 直走到拐角，向右看，再走进绿色 EXIT。练习不计入正式成绩。<br>转向会改变视野，A / D 只会左右平移。</p><button id=go>进入教程</button></div></div>
+<nav><select id=mode aria-label="模式"><option>教程</option><option>正式测试</option></select><label>Seed <input id=seed type=number min=1 max=999999 value=274 disabled></label>
+<select id=size aria-label="尺寸" disabled><option value=3>3 × 3</option><option selected value=5>5 × 5</option><option value=8>8 × 8</option></select>
+<label><input style="width:auto" type=checkbox id=assist checked>小地图 M</label>
+<button id=reset>重新准备</button><button class=push id=export>导出 JSON</button></nav>
+<footer><span><kbd>W / S</kbd> 前后　 <kbd>A / D</kbd> 平移　 鼠标或 <kbd>← →</kbd> 转向　 <kbd>P</kbd> 暂停　 <kbd>Esc</kbd> 释放鼠标</span><span id=notice class=push></span></footer>
+</main><script>
+'use strict';
+
+const dirs=[[0,-1],[1,0],[0,1],[-1,0]],pi=Math.PI;
+function build(seed,n){
+  const grid=Array.from({length:n*n},()=>[0,0,0,0]), seen=new Set([0]),stack=[0];
+  let depth=0,exit=0;
+  while(stack.length){
+    const a=stack.at(-1),options=[];
+    dirs.forEach(([dx,dy],j)=>{
+      const x=a%n+dx,y=Math.floor(a/n)+dy,b=y*n+x;
+      if(x>=0&&x<n&&y>=0&&y<n&&!seen.has(b))options.push([j,b]);
+    });
+    if(!options.length){stack.pop();continue}
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const [j,b]=options[Math.floor(seed/4294967296*options.length)];
+    grid[a][j]=grid[b][(j+2)%4]=1;
+    seen.add(b);stack.push(b);
+    if(stack.length>depth){depth=stack.length;exit=b}
+  }
+  return {grid,n,exit};
+}
+function spawn(m){return {x:.5,z:.5,yaw:m.grid[0].indexOf(1)*pi/2,pitch:0}}
+function cell(m,p){return Math.floor(p.z)*m.n+Math.floor(p.x)}
+// Sweep each axis separately. Check both corners and the center against grid edges.
+function move(m,p,forward,side,dt){
+  const radius=.145,speed=1.65*dt/Math.max(1,Math.hypot(forward,side));
+  const s=Math.sin(p.yaw),c=Math.cos(p.yaw);
+  const dx=(forward*s+side*c)*speed,dz=(-forward*c+side*s)*speed;
+  const parts=Math.max(1,Math.ceil(speed/.05));
+  let blocked=false;
+  function fits(x,z){
+    if(x<radius||z<radius||x>=m.n-radius||z>=m.n-radius)return false;
+    for(const offset of [-radius,0,radius]){
+      if(Math.floor(x-radius)!==Math.floor(x+radius)&&!m.grid[Math.floor(z+offset)*m.n+Math.floor(x-radius)][1])return false;
+      if(Math.floor(z-radius)!==Math.floor(z+radius)&&!m.grid[Math.floor(z-radius)*m.n+Math.floor(x+offset)][2])return false;
+    }
+    return true;
+  }
+  for(let i=0;i<parts;i++){
+    if(fits(p.x+dx/parts,p.z))p.x+=dx/parts;else blocked=true;
+    if(fits(p.x,p.z+dz/parts))p.z+=dz/parts;else blocked=true;
+  }
+  return blocked;
+}
+function won(m,p){return Math.hypot(p.x-(m.exit%m.n+.5),p.z-(Math.floor(m.exit/m.n)+.5))<.34}
+
+const $=id=>document.getElementById(id),canvas=$('view'),gl=canvas.getContext('webgl',{antialias:true});
+if(!gl){$('body').textContent='当前浏览器无法启动 WebGL，请换用支持 WebGL 的桌面浏览器。';$('go').disabled=true;throw Error('WebGL unavailable')}
+function shader(type,src){
+ const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;
+}
+const prog=gl.createProgram();
+gl.attachShader(prog,shader(gl.VERTEX_SHADER,`
+attribute vec3 point;
+attribute vec2 uv;
+uniform vec3 eye;
+uniform vec2 angle;
+uniform float aspect;
+varying vec2 tex;
+varying float dist;
+void main(){
+ vec3 q=point-eye;
+ float c=cos(angle.x),s=sin(angle.x);
+ float f=q.x*s-q.z*c;
+ float h=q.y*cos(angle.y)-f*sin(angle.y);
+ float z=f*cos(angle.y)+q.y*sin(angle.y);
+ gl_Position=vec4((q.x*c+q.z*s)*1.38/aspect,h*1.38,1.004*z-.06,z);
+ tex=uv;dist=z;
+}`));
+gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,`
+precision mediump float;
+uniform sampler2D atlas;
+varying vec2 tex;
+varying float dist;
+void main(){
+ vec3 color=texture2D(atlas,tex).rgb;
+ gl_FragColor=vec4(mix(color,vec3(.035,.07,.12),smoothstep(.3,7.,dist)*.86),1.);
+}`));
+gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);gl.enable(gl.DEPTH_TEST);
+const uniform=k=>gl.getUniformLocation(prog,k),eye=uniform('eye'),angle=uniform('angle'),aspect=uniform('aspect');
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+for(const [k,n,o] of [['point',3,0],['uv',2,12]]){
+ const a=gl.getAttribLocation(prog,k);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,n,gl.FLOAT,false,20,o);
+}
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+let count=0;
+function scene(m){
+ const atlas=document.createElement('canvas');atlas.width=atlas.height=2048;
+ const g=atlas.getContext('2d'),data=[];
+ const colors=['#5ec6ff','#ffb86c','#d3a0ff','#ff889e','#ffe47e','#8cafff','#f5a783','#81d8ed'];
+ function paint(i){
+  g.save();g.translate(i%10*192,Math.floor(i/10)*192);g.scale(.75,.75);
+  const floor=i===65,ceil=i===66,door=i===64;
+  const tint=door?'#78ffcf':colors[Math.floor(i/8)%8];
+  function r(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h)}
+  r(0,0,256,256,'#0b1520');
+  if(floor||ceil){
+   r(2,2,252,252,ceil?'#152737':'#364858');
+   for(let j=1;j<4;j++){r(j*64,2,1,252,'#1d303f');r(2,j*64,252,1,'#1d303f')}
+   if(ceil){g.shadowColor='#88d8ff';g.shadowBlur=15;r(55,113,146,30,'#dbfaff')}
+   else for(const x of [9,240])for(const y of [9,240])r(x,y,7,7,'#849fb4');
+  }else{
+   const grad=g.createLinearGradient(0,0,0,256);grad.addColorStop(0,'#152333');grad.addColorStop(.35,door?'#0b725c':'#465d72');grad.addColorStop(1,'#101e2c');
+   r(3,3,250,250,grad);r(4,26,248,5,tint);r(4,212,248,12,'#0b141e');r(4,215,248,3,tint);
+   for(const x of [12,232])r(x,38,12,164,door?tint:'#223243');
+   r(53,79,150,96,'#0a1826');r(53,79,6,96,tint);
+   g.fillStyle=tint;g.textAlign='center';g.font='bold 42px monospace';g.fillText(door?'EXIT':String.fromCharCode(65+Math.floor(i/8))+'-'+(i%8+1),130,136);
+   g.font='bold 11px monospace';g.fillText(door?'ENTER PORTAL':'RELAY   /   SECTOR',130,159);
+  }
+  g.restore();
+ }
+ for(let i=0;i<67;i++)paint(i);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,atlas);gl.generateMipmap(gl.TEXTURE_2D);
+ function quad(a,b,c,d,id){
+  const u=id%10*192,v=Math.floor(id/10)*192;
+  for(const k of [0,1,2,0,2,3])data.push(...[a,b,c,d][k],(u+[2,190,190,2][k])/2048,(v+[2,2,190,190][k])/2048);
+ }
+ m.grid.forEach((walls,i)=>{
+  const x=i%m.n,z=Math.floor(i/m.n);
+  for(const y of [0,1])quad([x,y,z],[x+1,y,z],[x+1,y,z+1],[x,y,z+1],65+y);
+  walls.forEach((open,j)=>{
+   if(open)return;
+   const [a,b]=dirs[j],cx=x+.5+.499*a,cz=z+.5+.499*b;
+   const X=cx+.5*b,Z=cz-.5*a,Y=cx-.5*b,W=cz+.5*a;
+   quad([X,1,Z],[Y,1,W],[Y,0,W],[X,0,Z],i===m.exit?64:z*8+x);
+  });
+ });
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);count=data.length/5;
+}
+function draw(){
+ const w=canvas.clientWidth,h=canvas.clientHeight;
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ gl.viewport(0,0,w,h);gl.clearColor(.04,.09,.14,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.uniform3f(eye,p.x,.48,p.z);gl.uniform2f(angle,p.yaw,p.pitch);gl.uniform1f(aspect,w/h);gl.drawArrays(gl.TRIANGLES,0,count);
+ $('where').textContent=['北 N','东 E','南 S','西 W'][((Math.round(p.yaw/(pi/2))%4)+4)%4]+'　'+(training?'练习区':'Seed '+seed+' · '+m.n+'×'+m.n);
+ $('map').hidden=!$('assist').checked;
+ if(!$('map').hidden){
+  const g=$('map').getContext('2d'),u=288/m.n;
+  g.fillStyle='#091725';g.fillRect(0,0,320,320);g.save();g.translate(16,16);g.scale(u,u);
+  g.fillStyle='#3be5a9';g.fillRect(m.exit%m.n+.25,Math.floor(m.exit/m.n)+.25,.5,.5);
+  g.lineWidth=3/u;g.strokeStyle='#bbd9ea';g.beginPath();
+  m.grid.forEach((row,i)=>row.forEach((open,j)=>{
+   if(open)return;
+   const [a,b]=dirs[j],x=i%m.n+.5+a*.5,z=Math.floor(i/m.n)+.5+b*.5;
+   g.moveTo(x+b*.5,z-a*.5);g.lineTo(x-b*.5,z+a*.5);
+  }));g.stroke();g.translate(p.x,p.z);g.rotate(p.yaw);g.fillStyle='#ffb453';g.beginPath();g.moveTo(0,-.26);g.lineTo(.16,.16);g.lineTo(-.16,.16);g.fill();g.restore();
+ }
+}
+
+const keys=new Set(),runs=[];
+let raf,m,p,seed,training,run=null,active=false,elapsed=0,prev=0,drag=false,bumping=false,lastSample=0,paused=false;
+try{runs.push(...JSON.parse(localStorage.getItem('relay02')||'[]'))}catch{}
+function persist(){try{localStorage.setItem('relay02',JSON.stringify(runs))}catch{$('notice').textContent='请在关页前导出记录'}}
+function point(){return [Math.round(elapsed),...[p.x,p.z,p.yaw,p.pitch].map(a=>+a.toFixed(4))]}
+function recordEvent(type,value){if(run)run.events.push([Math.round(elapsed),type,value])}
+function panel(title,body,btn){
+ $('card').hidden=false;$('title').textContent=title;$('body').textContent=body;$('go').textContent=btn;
+}
+function unlock(){cancelAnimationFrame(raf);keys.clear();drag=false;if(document.pointerLockElement===canvas)document.exitPointerLock()}
+function ready(){
+ if(run)end('aborted');
+ training=$('mode').selectedIndex===0;
+ $('seed').disabled=$('size').disabled=training;
+ seed=Number($('seed').value);
+ if(!training&&(!Number.isInteger(seed)||seed<1||seed>999999)){$('seed').value=274;seed=274}
+ m=training?{n:2,grid:[[0,1,0,0],[0,0,1,1],[0,1,0,0],[1,0,0,1]],exit:3}:build(seed,+$('size').value);
+ p=spawn(m);elapsed=0;paused=false;
+ $('state').textContent='READY';$('clock').textContent='0.00 s';
+ $('tip').textContent='绿色 EXIT 所在格的中心是终点。橙色三角表示你的位置和朝向。';
+ if(training)panel('练习区 · 先走再转','按住 W 走到 A-2，松开 W。向右转 90°，朝南走进绿色出口。A / D 只平移。教程不算正式成绩。','进入教程');
+ else panel('正式测试 · '+m.n+' × '+m.n,'按下开始后计时，限时 5 分钟。开启过地图会标记为辅助局。鼠标无法锁定时，可按住左键拖动或用方向键转向。','开始测试');
+ scene(m);draw()
+}
+function start(){
+ if(!paused){
+  run={version:'0.2.0',pilot:'Human',mode:training?'tutorial':'trial',seed:training?null:seed,n:m.n,started:new Date().toISOString(),assisted:$('assist').checked,blocks:0,events:[],trajectory:[point()],result:'incomplete'};
+  runs.push(run);lastSample=0;bumping=false;persist();
+ }else recordEvent('resume',true);
+ active=true;paused=false;prev=performance.now();$('card').hidden=true;$('state').textContent=training?'PRACTICE':'LIVE';
+ $('seed').disabled=$('size').disabled=$('mode').disabled=true;$('go').blur();
+ try{canvas.requestPointerLock()?.catch(()=>{})}catch{}
+ raf=requestAnimationFrame(frame);
+}
+function pause(){
+ if(!active)return;
+ active=false;paused=true;recordEvent('pause',true);unlock();persist();$('state').textContent='PAUSED';
+ panel('已暂停','暂停时间不计入成绩。恢复后可继续用鼠标或方向键转向。','继续');
+}
+function end(result){
+ if(!run)return;
+ active=false;paused=false;unlock();run.duration_ms=Math.round(elapsed);run.result=result;
+ run.trajectory.push(point());run.finished=new Date().toISOString();persist();
+ $('mode').disabled=false;$('seed').disabled=$('size').disabled=training;
+ $('state').textContent=result.toUpperCase();
+ const info=(elapsed/1000).toFixed(2)+' 秒 · '+run.blocks+' 次碰墙 · '+(training?'教程':run.assisted?'辅助局':'无地图');
+ run=null;
+ panel(result==='success'?'到达出口':'本局结束',info+'。可导出 JSON 保存本机记录。',training?'准备正式测试':'再试一次');
+}
+function frame(now){
+ if(!active)return;
+ const delta=Math.max(0,now-prev),dt=Math.min(.06,delta/1000);elapsed+=delta;prev=now;
+ const axis=(a,b)=>Number(keys.has(a))-Number(keys.has(b));
+ p.yaw+=axis('ArrowRight','ArrowLeft')*dt*2.1;
+ const front=axis('KeyW','KeyS'),side=axis('KeyD','KeyA');
+ const hit=move(m,p,front,side,dt);
+ if(hit&&!bumping){run.blocks++;recordEvent('wall',cell(m,p))}bumping=hit;
+ if(elapsed-lastSample>=100){run.trajectory.push(point());lastSample=elapsed}
+ $('clock').textContent=(elapsed/1000).toFixed(2)+' s';
+ $('tip').textContent=hit?'前方受阻 · 松开移动键，转向通道':training?(cell(m,p)===0?'按住 W 到 A-2，再向右看':'朝南对准绿色门，按 W 进入出口格中心'):'WASD 移动　·　鼠标或方向键转向　·　P 暂停　·　M 地图';
+ draw();
+ if(!training&&elapsed>=300000)end('timeout');
+ else if(won(m,p))end('success');
+ else raf=requestAnimationFrame(frame)
+}
+$('go').onclick=()=>{
+ if(!run&&$('state').textContent!=='READY'){
+  if(training){$('mode').selectedIndex=1;$('assist').checked=false}
+  ready();return
+ }
+ start()
+};
+$('reset').onclick=()=>{if(!run||confirm('结束当前尝试并保留记录？'))ready()};
+$('mode').onchange=()=>{$('assist').checked=$('mode').selectedIndex===0;ready()};
+$('seed').onchange=$('size').onchange=ready;
+$('assist').onchange=()=>{if(run){run.assisted||=$('assist').checked;recordEvent('map',$('assist').checked)}draw()};
+window.addEventListener('keydown',e=>{
+ if(!active||e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
+ if(e.code==='KeyP'){pause();return}
+ if(e.code==='KeyM'){$('assist').click();return}
+ if(['KeyW','KeyA','KeyS','KeyD','ArrowRight','ArrowLeft'].includes(e.code)){
+  e.preventDefault();keys.add(e.code);recordEvent('down',e.code)
+ }
+});
+window.addEventListener('keyup',e=>{if(keys.delete(e.code))recordEvent('up',e.code)});
+window.addEventListener('blur',pause);
+window.addEventListener('pagehide',()=>{if(run)end('closed')});
+canvas.onmousedown=e=>{if(e.button===0)drag=true};
+window.addEventListener('mouseup',()=>drag=false);
+window.addEventListener('mousemove',e=>{
+ if(!active||(!drag&&document.pointerLockElement!==canvas))return;
+ p.yaw+=e.movementX*.0028;p.pitch=Math.min(.95,Math.max(-.95,p.pitch-e.movementY*.0028))
+});
+$('export').onclick=()=>{
+ if(active)pause();
+ const a=document.createElement('a');a.download='Relay02-runs.json';
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(runs,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+window.addEventListener('resize',()=>draw());ready();
+</script></html>
